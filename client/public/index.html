@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Sync Video Player</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+      background: #000; color: #fff; min-height: 100vh;
+      overflow-x: hidden; display: flex; justify-content: center;
+    }
+
+    .app {
+      width: 100%; max-width: 500px; min-height: 100vh;
+      display: flex; flex-direction: column; background: #0a0a0a;
+    }
+
+    .video-container {
+      position: relative; width: 100%; aspect-ratio: 9/16;
+      max-height: 65vh; overflow: hidden; background: #000;
+      flex-shrink: 0; border: 3px solid transparent; transition: border-color 0.4s ease;
+    }
+
+    .video-wrapper {
+      position: absolute; top: 0; left: 0; width: 300%; height: 100%;
+      transition: transform 0.5s ease; z-index: 2;
+    }
+    .video-wrapper.split-1 { transform: translateX(0%); }
+    .video-wrapper.split-2 { transform: translateX(-33.333%); }
+    .video-wrapper.split-3 { transform: translateX(-66.666%); }
+    .video-wrapper video { width: 100%; height: 100%; object-fit: cover; }
+
+    .overlay {
+      position: absolute; padding: 8px 12px; background: rgba(0,0,0,0.6);
+      border-radius: 4px; font-size: 12px; font-weight: 400;
+      letter-spacing: 0.02em; z-index: 10;
+    }
+    .choice-indicator { top: 12px; left: 12px; color: rgba(255,255,255,0.9); }
+    .connection-status {
+      top: 12px; right: 12px; display: flex; align-items: center;
+      gap: 6px; color: rgba(255,255,255,0.6);
+    }
+    .status-dot {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: #666; transition: background 0.3s ease;
+    }
+    .status-dot.connected { background: #4ade80; }
+    .sync-status { bottom: 20px; left: 12px; font-size: 11px; color: rgba(255,255,255,0.5); }
+    .sync-status.in-sync { color: rgba(74,222,128,0.8); }
+    .sync-status.syncing { color: rgba(251,191,36,0.8); }
+    .sync-status.correcting { color: rgba(248,113,113,0.8); }
+    .client-count { bottom: 20px; right: 12px; font-size: 11px; color: rgba(255,255,255,0.4); }
+
+    .progress-container {
+      position: absolute; bottom: 0; left: 0; width: 100%; height: 3px;
+      background: rgba(255,255,255,0.1); z-index: 10;
+    }
+    .progress-bar { height: 100%; background: rgba(255,255,255,0.6); width: 0%; transition: width 0.1s linear; }
+
+    .controls { padding: 20px 16px; display: flex; flex-direction: column; gap: 20px; flex: 1; overflow-y: auto; }
+    .control-group { display: flex; flex-direction: column; gap: 10px; }
+    .control-group h3 { font-size: 11px; font-weight: 400; letter-spacing: 0.05em; color: rgba(255,255,255,0.35); }
+    .button-group { display: flex; gap: 8px; }
+    .btn {
+      padding: 12px 16px; border: 1px solid rgba(255,255,255,0.1); border-radius: 6px;
+      background: transparent; color: rgba(255,255,255,0.6); font-size: 13px;
+      font-weight: 400; cursor: pointer; transition: all 0.3s ease; flex: 1;
+      min-width: 100px; text-align: center;
+    }
+    .btn:hover { background: rgba(255,255,255,0.05); border-color: rgba(255,255,255,0.2); }
+    .btn:active { transform: scale(0.98); }
+    .btn.active { background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.3); color: rgba(255,255,255,0.95); }
+    .control-description { font-size: 10px; color: rgba(255,255,255,0.35); line-height: 1.5; margin-top: 4px; }
+
+    @media (max-width: 400px) {
+      .video-container { max-height: 55vh; }
+      .overlay { padding: 6px 10px; font-size: 10px; }
+      .btn { padding: 10px 12px; font-size: 13px; }
+      .controls { padding: 12px; gap: 12px; }
+      .button-group { gap: 6px; }
+    }
+    @media (min-width: 600px) {
+      .app {
+        margin-top: 20px; margin-bottom: 20px; border-radius: 24px;
+        overflow: hidden; box-shadow: 0 0 60px rgba(255,255,255,0.05);
+        min-height: calc(100vh - 40px);
+      }
+    }
+
+    .audio-init-banner {
+      position: fixed; bottom: 0; left: 50%; transform: translateX(-50%);
+      max-width: 500px; width: 100%; padding: 14px; background: #111;
+      text-align: center; font-size: 12px; font-weight: 400;
+      color: rgba(255,255,255,0.5); letter-spacing: 0.02em;
+      border-top: 1px solid rgba(255,255,255,0.08);
+      transition: transform 0.3s ease, opacity 0.3s ease; z-index: 100;
+    }
+    .audio-init-banner.hidden { transform: translateX(-50%) translateY(100%); opacity: 0; }
+
+    .debug-panel {
+      position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.95); color: #0f0;
+      font-family: 'Monaco','Menlo','Consolas',monospace; font-size: 11px;
+      line-height: 1.4; padding: 12px; overflow-y: auto; z-index: 9999; display: none;
+    }
+    .debug-panel.visible { display: block; }
+    .debug-panel h2 { color: #fff; font-size: 14px; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #333; }
+    .debug-section { margin-bottom: 16px; padding: 8px; background: rgba(0,50,0,0.3); border: 1px solid #0a0; border-radius: 4px; }
+    .debug-section h3 { color: #0f0; font-size: 12px; margin-bottom: 8px; text-transform: uppercase; }
+    .debug-row { display: flex; justify-content: space-between; padding: 2px 0; border-bottom: 1px solid rgba(0,255,0,0.1); }
+    .debug-label { color: #888; }
+    .debug-value { color: #0f0; font-weight: bold; }
+    .debug-value.error { color: #f00; }
+    .debug-value.warning { color: #fa0; }
+    .debug-value.ok { color: #0f0; }
+    .debug-diagnostics { margin-top: 12px; padding: 8px; background: rgba(50,0,0,0.3); border: 1px solid #a00; border-radius: 4px; }
+    .debug-diagnostics h3 { color: #f00; }
+    .debug-issue { color: #f88; padding: 4px 0; }
+    .debug-issue.ok { color: #0f0; }
+    .debug-toggle-hint {
+      position: fixed; bottom: 60px; right: 12px; background: rgba(0,0,0,0.7);
+      color: #666; font-size: 10px; padding: 4px 8px; border-radius: 4px; z-index: 50;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="video-container">
+    <div class="video-wrapper split-1" id="videoWrapper">
+      <video id="video" muted playsinline></video>
+    </div>
+
+    <div class="overlay choice-indicator" id="choiceIndicator">Left | Layer A · Vocals</div>
+    <div class="overlay connection-status">
+      <div class="status-dot" id="statusDot"></div>
+      <span id="connectionText">Connecting...</span>
+    </div>
+    <div class="overlay sync-status in-sync" id="syncStatus">Synced</div>
+    <div class="overlay client-count" id="clientCount">0 devices</div>
+    <div class="progress-container"><div class="progress-bar" id="progressBar"></div></div>
+  </div>
+
+  <div class="controls">
+    <div class="control-group">
+      <h3>Panel</h3>
+      <div class="button-group">
+        <button class="btn split-btn split-1 active" data-split="1">Left</button>
+        <button class="btn split-btn split-2" data-split="2">Center</button>
+        <button class="btn split-btn split-3" data-split="3">Right</button>
+      </div>
+    </div>
+    <div class="control-group">
+      <h3>Audio & Visual Layer</h3>
+      <div class="button-group">
+        <button class="btn layer-btn layer-a active" data-layer="a">Layer A</button>
+        <button class="btn layer-btn layer-b" data-layer="b">Layer B</button>
+        <button class="btn layer-btn layer-c" data-layer="c">Layer C</button>
+      </div>
+      <p class="control-description">A: Vocals | B: Piano | C: Drums</p>
+    </div>
+  </div>
+  </div>
+
+  <div class="audio-init-banner" id="audioInitBanner">Tap to enable audio</div>
+
+  <div class="debug-panel" id="debugPanel">
+    <h2>SYNC DIAGNOSTICS</h2>
+    <div class="debug-section">
+      <h3>1. Connection</h3>
+      <div class="debug-row"><span class="debug-label">Status:</span><span class="debug-value" id="dbg-connection">--</span></div>
+      <div class="debug-row"><span class="debug-label">Socket ID:</span><span class="debug-value" id="dbg-socketId">--</span></div>
+    </div>
+    <div class="debug-section">
+      <h3>2. RTT Measurement</h3>
+      <div class="debug-row"><span class="debug-label">Samples Count:</span><span class="debug-value" id="dbg-rttCount">--</span></div>
+      <div class="debug-row"><span class="debug-label">Last RTT:</span><span class="debug-value" id="dbg-lastRtt">--</span></div>
+      <div class="debug-row"><span class="debug-label">Median RTT:</span><span class="debug-value" id="dbg-medianRtt">--</span></div>
+    </div>
+    <div class="debug-section">
+      <h3>3. Sync Method</h3>
+      <div class="debug-row"><span class="debug-label">One-Way Delay Est:</span><span class="debug-value" id="dbg-clockOffset">--</span></div>
+      <div class="debug-row"><span class="debug-label">Pulse Position:</span><span class="debug-value" id="dbg-localTime">--</span></div>
+      <div class="debug-row"><span class="debug-label">Pulse Age:</span><span class="debug-value" id="dbg-serverTime">--</span></div>
+    </div>
+    <div class="debug-section">
+      <h3>4. Sync Packets</h3>
+      <div class="debug-row"><span class="debug-label">Packets Received:</span><span class="debug-value" id="dbg-syncPackets">--</span></div>
+      <div class="debug-row"><span class="debug-label">Last Packet Age:</span><span class="debug-value" id="dbg-lastPacketAge">--</span></div>
+      <div class="debug-row"><span class="debug-label">Loop Duration:</span><span class="debug-value" id="dbg-loopDuration">--</span></div>
+    </div>
+    <div class="debug-section">
+      <h3>5. Position & Drift</h3>
+      <div class="debug-row"><span class="debug-label">Expected Position:</span><span class="debug-value" id="dbg-expectedPos">--</span></div>
+      <div class="debug-row"><span class="debug-label">Actual Position:</span><span class="debug-value" id="dbg-actualPos">--</span></div>
+      <div class="debug-row"><span class="debug-label">Drift:</span><span class="debug-value" id="dbg-drift">--</span></div>
+      <div class="debug-row"><span class="debug-label">Drift Velocity:</span><span class="debug-value" id="dbg-driftVelocity">--</span></div>
+      <div class="debug-row"><span class="debug-label">Phase:</span><span class="debug-value" id="dbg-currentRate">--</span></div>
+    </div>
+    <div class="debug-section">
+      <h3>5b. Seek Verification</h3>
+      <div class="debug-row"><span class="debug-label">Seek Count:</span><span class="debug-value" id="dbg-seekCount">--</span></div>
+      <div class="debug-row"><span class="debug-label">Last Target:</span><span class="debug-value" id="dbg-seekTarget">--</span></div>
+      <div class="debug-row"><span class="debug-label">Actually Landed:</span><span class="debug-value" id="dbg-seekLanded">--</span></div>
+      <div class="debug-row"><span class="debug-label">Seek Error:</span><span class="debug-value" id="dbg-seekError">--</span></div>
+    </div>
+    <div class="debug-section">
+      <h3>6. Video State</h3>
+      <div class="debug-row"><span class="debug-label">Ready State:</span><span class="debug-value" id="dbg-readyState">--</span></div>
+      <div class="debug-row"><span class="debug-label">Paused:</span><span class="debug-value" id="dbg-paused">--</span></div>
+      <div class="debug-row"><span class="debug-label">Muted:</span><span class="debug-value" id="dbg-playbackRate">--</span></div>
+      <div class="debug-row"><span class="debug-label">Has Synced:</span><span class="debug-value" id="dbg-hasSynced">--</span></div>
+    </div>
+    <div class="debug-diagnostics">
+      <h3>Diagnostics</h3>
+      <div id="dbg-issues"></div>
+    </div>
+  </div>
+
+  <div class="debug-toggle-hint">Double-tap or 'd' for debug</div>
+
+  <script src="/socket.io/socket.io.js"></script>
+
+  <script>
+    // ==========================================
+    // SYNC VIDEO PLAYER — Compensated Seek + Freewheel
+    // ==========================================
+    //
+    // Architecture:
+    //   Position source: sync-pulse "t" + elapsed time + RTT/2
+    //   Alignment: compensated two-seek (measures seek cost, then overshoots)
+    //   Steady state: freewheel at 1.0x — NEVER changes playbackRate
+    //   Audio: direct muted/unmuted on video element (no Web Audio API)
+    //   Looping: manual via "ended" event → re-enter alignment
+    //
+    // Why no playbackRate changes:
+    //   WebKit Bug #163433: every playbackRate setter call on iOS Safari
+    //   causes a 50-100ms stutter where currentTime freezes. Calling it
+    //   every 100ms = 10 stutters/sec = repeating audio dropout cycle.
+    //   Solution: align with compensated seeks, then play at 1.0x forever.
+    //
+
+    // --- CONFIGURATION ---
+    const SYNC_INTERVAL = 200;        // Check sync every 200ms (freewheel needs less frequency)
+    const DEAD_ZONE = 100;            // Ignore drift < 100ms (natural jitter)
+    const EXTREME_DRIFT = 3000;       // Re-align if drift exceeds 3s (tab backgrounded, etc.)
+    const SETTLE_DURATION = 2000;     // 2s settling after alignment before freewheel
+    const SEEK_TIMEOUT = 5000;        // Failsafe: abandon seek phase after 5s
+    const MAX_RTT_SAMPLES = 10;       // Keep last 10 RTT measurements
+
+    // --- STATE ---
+    const state = { connected: false, videoSplit: 1, layer: 'a', totalClients: 0 };
+    let audioUnlocked = false;
+
+    // Sync pulse tracking (our primary position source)
+    let pulsePosition = 0;      // Server's loop position (ms) from last sync-pulse
+    let pulseReceivedAt = 0;    // Local timestamp when we received it
+    let loopDurationMs = 0;     // Loop duration from server
+
+    // RTT measurement (only used for one-way delay estimate)
+    let rttSamples = [];
+    let medianRtt = 0;
+    let rttInterval = null;
+
+    // Video URLs from server
+    let videoUrls = {};
+
+    // Sync engine state machine
+    // Phases: waiting → first-seek → compensated-seek → settling → freewheel
+    let syncPhase = 'waiting';
+    let seekCostEstimate = 0;     // Measured seek cost from first seek (ms)
+    let phaseStartTime = 0;       // When current phase started
+    let hasSynced = false;
+
+    // Debug
+    const dbg = {
+      visible: false, drift: 0, driftVelocity: 0,
+      prevDrift: 0, prevDriftTime: 0,
+      seekCount: 0, lastSeekTarget: 0, lastSeekLanded: 0, lastSeekError: 0,
+      syncPackets: 0, lastPacketTime: 0, lastRtt: 0,
+      seekCost: 0
+    };
+
+    // --- DOM ---
+    const video = document.getElementById('video');
+    const videoWrapper = document.getElementById('videoWrapper');
+    const progressBar = document.getElementById('progressBar');
+    const statusDot = document.getElementById('statusDot');
+    const connectionText = document.getElementById('connectionText');
+    const syncStatusEl = document.getElementById('syncStatus');
+    const clientCountEl = document.getElementById('clientCount');
+    const choiceIndicator = document.getElementById('choiceIndicator');
+    const audioInitBanner = document.getElementById('audioInitBanner');
+    const splitBtns = document.querySelectorAll('.split-btn');
+    const layerBtns = document.querySelectorAll('.layer-btn');
+    const debugPanel = document.getElementById('debugPanel');
+
+    const LAYERS = {
+      a: { name: 'Layer A', desc: 'Vocals' },
+      b: { name: 'Layer B', desc: 'Piano' },
+      c: { name: 'Layer C', desc: 'Drums' }
+    };
+    const SPLIT_NAMES = { 1: 'Left', 2: 'Center', 3: 'Right' };
+
+    // ==========================================
+    // UTILITIES
+    // ==========================================
+    function median(arr) {
+      if (!arr.length) return 0;
+      const s = [...arr].sort((a, b) => a - b);
+      const m = Math.floor(s.length / 2);
+      return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+    }
+
+    // ==========================================
+    // POSITION CALCULATION
+    // ==========================================
+    // Uses the most recent sync-pulse position + local elapsed time + one-way delay.
+    // This is far more stable than NTP offset-based calculation on jittery connections.
+    function getExpectedPositionMs() {
+      if (pulseReceivedAt === 0 || loopDurationMs === 0) return -1;
+      const elapsed = Date.now() - pulseReceivedAt;
+      const oneWay = medianRtt / 2;
+      const pos = pulsePosition + oneWay + elapsed;
+      return ((pos % loopDurationMs) + loopDurationMs) % loopDurationMs;
+    }
+
+    // ==========================================
+    // RTT MEASUREMENT
+    // ==========================================
+    function sendPing() { socket.emit('ntp-ping', { t1: Date.now() }); }
+
+    function startRTTMeasurement() {
+      if (rttInterval) clearInterval(rttInterval);
+      let burst = 0;
+      const b = setInterval(() => { sendPing(); if (++burst >= 10) clearInterval(b); }, 50);
+      rttInterval = setInterval(sendPing, 5000);
+    }
+
+    // ==========================================
+    // SOCKET.IO
+    // ==========================================
+    const socket = io();
+
+    socket.on('connect', () => {
+      state.connected = true;
+      updateConnectionUI();
+      startRTTMeasurement();
+      console.log('[NET] Connected:', socket.id);
+    });
+
+    socket.on('disconnect', () => {
+      state.connected = false;
+      updateConnectionUI();
+      if (rttInterval) { clearInterval(rttInterval); rttInterval = null; }
+      console.log('[NET] Disconnected');
+    });
+
+    socket.on('ntp-pong', ({ t1, t2, t3 }) => {
+      const t4 = Date.now();
+      const rtt = (t4 - t1) - (t3 - t2);
+      rttSamples.push(rtt);
+      if (rttSamples.length > MAX_RTT_SAMPLES) rttSamples.shift();
+      medianRtt = median(rttSamples);
+      dbg.lastRtt = rtt;
+    });
+
+    socket.on('video-urls', (urls) => {
+      videoUrls = urls;
+      console.log('[VID] Received URLs:', urls);
+      loadVideo(state.layer);
+    });
+
+    socket.on('sync-pulse', (data) => {
+      dbg.syncPackets++;
+      const now = Date.now();
+      dbg.lastPacketTime = now;
+      pulsePosition = data.t;
+      pulseReceivedAt = now;
+      loopDurationMs = data.d;
+    });
+
+    socket.on('clients-update', (data) => {
+      state.totalClients = data.totalClients;
+      clientCountEl.textContent = `${data.totalClients}`;
+    });
+
+    // ==========================================
+    // VIDEO LOADING
+    // ==========================================
+    function loadVideo(layer) {
+      const url = videoUrls[layer];
+      if (!url) return;
+      if (video.src) {
+        try { if (new URL(video.src, location.origin).pathname === url) return; } catch(e) {}
+      }
+      console.log('[VID] Loading:', layer, url);
+      video.src = url;
+      video.load();
+      syncPhase = 'waiting';
+      hasSynced = false;
+    }
+
+    // ==========================================
+    // AUDIO UNLOCK
+    // ==========================================
+    // No Web Audio API — just unmute the video element directly.
+    // Mobile browsers allow unmuting within a user gesture handler.
+    function unlockAudio() {
+      if (audioUnlocked) return;
+
+      video.muted = false;
+      const p = video.play();
+      if (p && p.then) {
+        p.then(() => {
+          audioUnlocked = true;
+          audioInitBanner.classList.add('hidden');
+          console.log('[AUD] Audio unlocked');
+        }).catch(() => {
+          // Unmuted play failed (no user gesture context) — re-mute and keep playing silent
+          video.muted = true;
+          video.play().catch(() => {});
+        });
+      }
+    }
+
+    // ==========================================
+    // VIDEO EVENTS — State machine driven
+    // ==========================================
+
+    // The seeked event drives the two-seek alignment state machine.
+    // First seek: measures how long mobile seeking takes.
+    // Compensated seek: overshoots by that amount so video lands at correct position.
+    video.addEventListener('seeked', () => {
+      const seekDuration = Date.now() - phaseStartTime;
+      const landedAt = video.currentTime * 1000;
+
+      if (syncPhase === 'first-seek') {
+        // First seek completed — we now know the mobile seek cost
+        seekCostEstimate = seekDuration;
+        dbg.seekCost = seekDuration;
+        console.log('[SYNC] First seek took ' + seekDuration + 'ms — compensating');
+
+        // Immediately do second seek, overshooting by the measured seek cost
+        // Math: if seek costs D ms, seeking to (expected + D) means when the seek
+        // completes D ms later, expected has also advanced D ms, so they match.
+        const expected = getExpectedPositionMs();
+        const compensated = (expected + seekCostEstimate) % loopDurationMs;
+        console.log('[SYNC] Compensated seek → ' + (compensated / 1000).toFixed(2) + 's');
+        dbg.lastSeekTarget = compensated;
+        video.currentTime = compensated / 1000;
+        syncPhase = 'compensated-seek';
+        phaseStartTime = Date.now();
+        dbg.seekCount++;
+
+      } else if (syncPhase === 'compensated-seek') {
+        // Compensated seek done — measure residual drift
+        const expected = getExpectedPositionMs();
+        let residual = expected - landedAt;
+        if (residual > loopDurationMs / 2) residual -= loopDurationMs;
+        if (residual < -loopDurationMs / 2) residual += loopDurationMs;
+
+        // Update seek cost estimate for future alignments (exponential moving average)
+        seekCostEstimate = seekCostEstimate * 0.6 + seekDuration * 0.4;
+        dbg.seekCost = seekCostEstimate;
+
+        console.log('[SYNC] Aligned! Residual drift: ' + residual.toFixed(0) + 'ms (2nd seek: ' + seekDuration + 'ms)');
+
+        // Enter settling — no corrections for SETTLE_DURATION
+        syncPhase = 'settling';
+        phaseStartTime = Date.now();
+        hasSynced = true;
+
+        // Debug tracking
+        dbg.lastSeekLanded = landedAt;
+        dbg.lastSeekError = residual;
+      }
+    });
+
+    // Manual looping — no "loop" attribute on video
+    // On ended: re-enter the alignment state machine for the next loop
+    video.addEventListener('ended', () => {
+      console.log('[SYNC] Video ended — re-aligning for next loop');
+      syncPhase = 'waiting';
+    });
+
+    // Resume after buffering stalls (only during freewheel)
+    video.addEventListener('canplay', () => {
+      if (hasSynced && video.paused && syncPhase === 'freewheel') {
+        video.play().catch(() => {});
+      }
+    });
+
+    // ==========================================
+    // THE SYNC ENGINE — State Machine
+    // ==========================================
+    //
+    // Phase flow:
+    //   waiting → first-seek → compensated-seek → settling → freewheel
+    //                                                          ↑
+    //   (ended event, extreme drift, tab visibility, layer switch → back to waiting)
+    //
+    // Key principle: NEVER change playbackRate. Always 1.0x.
+    // Mobile Safari's playbackRate setter causes audio stutters (WebKit #163433).
+    //
+    function syncLoop() {
+      // Gate: need video data
+      if (video.readyState < 2) return;
+      // Gate: need RTT measurement
+      if (rttSamples.length < 1) return;
+
+      const expectedMs = getExpectedPositionMs();
+      if (expectedMs < 0) return;
+
+      const actualMs = video.currentTime * 1000;
+      const now = Date.now();
+
+      // === PHASE: WAITING — start the two-seek alignment ===
+      if (syncPhase === 'waiting') {
+        console.log('[SYNC] Phase: first-seek → ' + (expectedMs / 1000).toFixed(2) + 's');
+        dbg.lastSeekTarget = expectedMs;
+        video.currentTime = expectedMs / 1000;
+        syncPhase = 'first-seek';
+        phaseStartTime = now;
+        dbg.seekCount++;
+        if (video.paused) video.play().catch(() => {});
+        updateSyncStatus('syncing', 0);
+        return;
+      }
+
+      // === PHASE: FIRST-SEEK / COMPENSATED-SEEK — waiting for seeked event ===
+      if (syncPhase === 'first-seek' || syncPhase === 'compensated-seek') {
+        // Timeout failsafe — if seek takes too long, skip to freewheel
+        if (now - phaseStartTime > SEEK_TIMEOUT) {
+          console.log('[SYNC] Seek timed out — entering freewheel');
+          syncPhase = 'freewheel';
+          phaseStartTime = now;
+          hasSynced = true;
+        }
+        return;
+      }
+
+      // === Calculate drift (used by settling + freewheel) ===
+      let drift = expectedMs - actualMs;
+      const half = loopDurationMs / 2;
+      if (drift > half) drift -= loopDurationMs;
+      if (drift < -half) drift += loopDurationMs;
+      const absDrift = Math.abs(drift);
+
+      // Debug drift velocity
+      if (dbg.prevDriftTime > 0) {
+        const dt = now - dbg.prevDriftTime;
+        if (dt > 0) dbg.driftVelocity = (drift - dbg.prevDrift) / (dt / 100);
+      }
+      dbg.prevDrift = drift;
+      dbg.prevDriftTime = now;
+      dbg.drift = drift;
+
+      // === PHASE: SETTLING — no corrections, let video stabilize ===
+      if (syncPhase === 'settling') {
+        updateSyncStatus('syncing', absDrift);
+        if (now - phaseStartTime > SETTLE_DURATION) {
+          console.log('[SYNC] Settled. Drift: ' + drift.toFixed(0) + 'ms — freewheel');
+          syncPhase = 'freewheel';
+          phaseStartTime = now;
+        }
+        if (video.paused && !video.ended) video.play().catch(() => {});
+        return;
+      }
+
+      // === PHASE: FREEWHEEL — play at 1.0x, monitor only ===
+      // NEVER touch playbackRate. The video's native clock is accurate enough
+      // (~1ms drift per minute). Only re-align for extreme drift.
+
+      // Emergency re-alignment (tab was backgrounded, network outage, etc.)
+      if (absDrift > EXTREME_DRIFT) {
+        console.log('[SYNC] Extreme drift (' + drift.toFixed(0) + 'ms) — re-aligning');
+        syncPhase = 'waiting';
+        return;
+      }
+
+      // Manual loop boundary: if video overruns the server's loop duration
+      // (video file might be slightly longer than 68s), trigger re-alignment
+      if (actualMs >= loopDurationMs - 50 && loopDurationMs > 0 && expectedMs < loopDurationMs / 2) {
+        console.log('[SYNC] Loop boundary — re-aligning');
+        syncPhase = 'waiting';
+        return;
+      }
+
+      // Update status display
+      if (absDrift > 500) {
+        updateSyncStatus('correcting', absDrift);
+      } else if (absDrift > DEAD_ZONE) {
+        updateSyncStatus('syncing', absDrift);
+      } else {
+        updateSyncStatus('in-sync', absDrift);
+      }
+
+      // Keep video playing (don't touch rate)
+      if (video.paused && !video.ended) {
+        video.play().catch(() => {});
+      }
+
+      // Progress bar
+      if (loopDurationMs > 0) {
+        progressBar.style.width = `${(actualMs / loopDurationMs) * 100}%`;
+      }
+    }
+
+    setInterval(syncLoop, SYNC_INTERVAL);
+
+    // ==========================================
+    // UI UPDATES
+    // ==========================================
+    function updateConnectionUI() {
+      statusDot.classList.toggle('connected', state.connected);
+      connectionText.textContent = state.connected ? 'Connected' : 'Offline';
+    }
+
+    function updateSyncStatus(status, driftMs) {
+      syncStatusEl.classList.remove('in-sync', 'syncing', 'correcting');
+      syncStatusEl.classList.add(status);
+      switch (status) {
+        case 'in-sync': syncStatusEl.textContent = `Synced (${driftMs.toFixed(0)}ms)`; break;
+        case 'syncing': syncStatusEl.textContent = `Syncing ${driftMs.toFixed(0)}ms`; break;
+        case 'correcting': syncStatusEl.textContent = `Drift ${driftMs.toFixed(0)}ms`; break;
+      }
+    }
+
+    function updateChoiceIndicator() {
+      const l = LAYERS[state.layer];
+      choiceIndicator.textContent = `${SPLIT_NAMES[state.videoSplit]} | ${l.name} · ${l.desc}`;
+    }
+
+    function updateVideoSplit() {
+      videoWrapper.classList.remove('split-1', 'split-2', 'split-3');
+      videoWrapper.classList.add(`split-${state.videoSplit}`);
+      splitBtns.forEach(b => b.classList.toggle('active', parseInt(b.dataset.split) === state.videoSplit));
+    }
+
+    function updateLayerUI() {
+      layerBtns.forEach(b => b.classList.toggle('active', b.dataset.layer === state.layer));
+    }
+
+    // ==========================================
+    // BUTTON HANDLERS
+    // ==========================================
+    splitBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        unlockAudio();
+        const s = parseInt(btn.dataset.split);
+        if (s !== state.videoSplit) {
+          state.videoSplit = s;
+          updateVideoSplit();
+          updateChoiceIndicator();
+          socket.emit('update-choice', { videoSplit: s });
+        }
+      });
+    });
+
+    layerBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        unlockAudio();
+        const l = btn.dataset.layer;
+        if (l !== state.layer) {
+          state.layer = l;
+          updateLayerUI();
+          updateChoiceIndicator();
+          loadVideo(l);
+          socket.emit('update-choice', { layer: l });
+        }
+      });
+    });
+
+    // Tap anywhere to unlock audio
+    document.addEventListener('click', unlockAudio);
+    document.addEventListener('touchstart', unlockAudio);
+
+    // Tab visibility: re-enter alignment when returning from background
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        syncPhase = 'waiting';
+        hasSynced = false;
+        startRTTMeasurement();
+      }
+    });
+
+    // ==========================================
+    // DEBUG PANEL
+    // ==========================================
+    function toggleDebugPanel() {
+      dbg.visible = !dbg.visible;
+      debugPanel.classList.toggle('visible', dbg.visible);
+    }
+
+    let lastTapTime = 0;
+    document.addEventListener('touchend', (e) => {
+      const now = Date.now();
+      if (now - lastTapTime < 300) { toggleDebugPanel(); e.preventDefault(); }
+      lastTapTime = now;
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'd' || e.key === 'D') toggleDebugPanel();
+    });
+
+    function updateDebugPanel() {
+      if (!dbg.visible) return;
+      const now = Date.now();
+
+      // 1. Connection
+      const c = document.getElementById('dbg-connection');
+      c.textContent = state.connected ? 'CONNECTED' : 'DISCONNECTED';
+      c.className = 'debug-value ' + (state.connected ? 'ok' : 'error');
+      document.getElementById('dbg-socketId').textContent = socket.id || '--';
+
+      // 2. RTT
+      const rc = document.getElementById('dbg-rttCount');
+      rc.textContent = rttSamples.length;
+      rc.className = 'debug-value ' + (rttSamples.length >= 3 ? 'ok' : 'warning');
+      document.getElementById('dbg-lastRtt').textContent = dbg.lastRtt.toFixed(1) + ' ms';
+      document.getElementById('dbg-medianRtt').textContent = medianRtt.toFixed(1) + ' ms';
+
+      // 3. Sync method
+      document.getElementById('dbg-clockOffset').textContent = (medianRtt / 2).toFixed(1) + ' ms';
+      document.getElementById('dbg-localTime').textContent = pulsePosition.toFixed(0) + ' ms';
+      const pulseAge = pulseReceivedAt > 0 ? now - pulseReceivedAt : -1;
+      document.getElementById('dbg-serverTime').textContent = pulseAge >= 0 ? pulseAge + ' ms' : '--';
+
+      // 4. Packets
+      document.getElementById('dbg-syncPackets').textContent = dbg.syncPackets;
+      const age = dbg.lastPacketTime > 0 ? now - dbg.lastPacketTime : -1;
+      const ageEl = document.getElementById('dbg-lastPacketAge');
+      ageEl.textContent = age >= 0 ? age + ' ms' : 'Never';
+      ageEl.className = 'debug-value ' + (age < 0 ? 'error' : age > 500 ? 'warning' : 'ok');
+      document.getElementById('dbg-loopDuration').textContent = loopDurationMs > 0 ? (loopDurationMs / 1000).toFixed(1) + ' s' : '--';
+
+      // 5. Position & Drift
+      const exp = getExpectedPositionMs();
+      const act = video.currentTime * 1000;
+      document.getElementById('dbg-expectedPos').textContent = exp >= 0
+        ? (exp / 1000).toFixed(2) + 's (' + exp.toFixed(0) + 'ms)' : '--';
+      document.getElementById('dbg-actualPos').textContent = (act / 1000).toFixed(2) + 's (' + act.toFixed(0) + 'ms)';
+
+      const dEl = document.getElementById('dbg-drift');
+      dEl.textContent = dbg.drift.toFixed(0) + ' ms';
+      dEl.className = 'debug-value ' + (Math.abs(dbg.drift) > 1000 ? 'error' : Math.abs(dbg.drift) > DEAD_ZONE ? 'warning' : 'ok');
+
+      const dvEl = document.getElementById('dbg-driftVelocity');
+      dvEl.textContent = (dbg.driftVelocity >= 0 ? '+' : '') + dbg.driftVelocity.toFixed(1) + ' ms/tick';
+      const conv = (dbg.drift > 0 && dbg.driftVelocity < -0.5) || (dbg.drift < 0 && dbg.driftVelocity > 0.5) || Math.abs(dbg.drift) < DEAD_ZONE;
+      dvEl.className = 'debug-value ' + (conv ? 'ok' : Math.abs(dbg.driftVelocity) > 2 ? 'error' : 'warning');
+
+      const rEl = document.getElementById('dbg-currentRate');
+      rEl.textContent = syncPhase + (seekCostEstimate > 0 ? ' (seek cost: ' + seekCostEstimate.toFixed(0) + 'ms)' : '');
+      rEl.className = 'debug-value ' + (syncPhase === 'freewheel' ? 'ok' : syncPhase === 'settling' ? 'warning' : 'error');
+
+      // 5b. Seek
+      document.getElementById('dbg-seekCount').textContent = dbg.seekCount;
+      document.getElementById('dbg-seekTarget').textContent = dbg.lastSeekLanded > 0 ? (dbg.lastSeekLanded / 1000).toFixed(2) + 's' : '--';
+      document.getElementById('dbg-seekLanded').textContent = dbg.lastSeekLanded > 0 ? (dbg.lastSeekLanded / 1000).toFixed(2) + 's' : '--';
+      const seEl = document.getElementById('dbg-seekError');
+      seEl.textContent = dbg.seekCount > 0 ? dbg.lastSeekError.toFixed(0) + 'ms' : '--';
+      seEl.className = 'debug-value ' + (dbg.seekCount > 0 ? (Math.abs(dbg.lastSeekError) > 50 ? 'error' : 'ok') : '');
+
+      // 6. Video State
+      const rn = ['HAVE_NOTHING', 'HAVE_METADATA', 'HAVE_CURRENT_DATA', 'HAVE_FUTURE_DATA', 'HAVE_ENOUGH_DATA'];
+      const rsEl = document.getElementById('dbg-readyState');
+      rsEl.textContent = video.readyState + ' (' + (rn[video.readyState] || '?') + ')';
+      rsEl.className = 'debug-value ' + (video.readyState >= 2 ? 'ok' : 'warning');
+
+      const pEl = document.getElementById('dbg-paused');
+      pEl.textContent = video.paused ? 'YES' : 'NO';
+      pEl.className = 'debug-value ' + (video.paused ? 'error' : 'ok');
+
+      document.getElementById('dbg-playbackRate').textContent = video.muted ? 'YES' : 'NO';
+
+      const sEl = document.getElementById('dbg-hasSynced');
+      sEl.textContent = hasSynced ? 'YES (' + syncPhase + ')' : 'NO (' + syncPhase + ')';
+      sEl.className = 'debug-value ' + (syncPhase === 'freewheel' ? 'ok' : hasSynced ? 'warning' : 'error');
+
+      // Diagnostics
+      const issues = [];
+      if (!state.connected) issues.push('[1] Socket not connected');
+      if (rttSamples.length === 0) issues.push('[2] No RTT samples received');
+      else if (rttSamples.length < 3) issues.push('[2] Only ' + rttSamples.length + ' RTT samples');
+      if (pulseReceivedAt === 0) issues.push('[4] No sync pulses received');
+      else if (now - dbg.lastPacketTime > 1000) issues.push('[4] Last packet ' + ((now - dbg.lastPacketTime) / 1000).toFixed(1) + 's ago');
+      if (video.readyState < 2) issues.push('[6] Video not ready (readyState=' + video.readyState + ')');
+      if (video.paused && hasSynced) issues.push('[6] Video is paused');
+      if (hasSynced && Math.abs(dbg.drift) > EXTREME_DRIFT) issues.push('[5] Drift ' + dbg.drift.toFixed(0) + 'ms exceeds ' + EXTREME_DRIFT + 'ms (extreme)');
+      if (syncPhase !== 'freewheel' && syncPhase !== 'settling' && hasSynced) issues.push('[*] Re-aligning (phase: ' + syncPhase + ')');
+
+      const iEl = document.getElementById('dbg-issues');
+      iEl.innerHTML = issues.length === 0
+        ? '<div class="debug-issue ok">All checks passed</div>'
+        : issues.map(i => `<div class="debug-issue">${i}</div>`).join('');
+    }
+
+    setInterval(updateDebugPanel, 100);
+
+    // ==========================================
+    // INIT
+    // ==========================================
+    updateConnectionUI();
+    updateChoiceIndicator();
+    updateVideoSplit();
+    updateLayerUI();
+    console.log('Sync Video Player initialized — press "d" or double-tap for debug panel');
+  </script>
+</body>
+</html>
